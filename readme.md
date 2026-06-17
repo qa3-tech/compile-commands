@@ -18,7 +18,7 @@ For most projects, this is massive overkill.
 Describe your project once in `project.yaml`. Then:
 
 - Generate compile commands for your editor
-- Build debug or release binaries
+- Build debug or release artifacts — executables, static libraries, or shared libraries
 - Watch for changes and regenerate automatically
 - Use terminal scripts for everything else
 
@@ -190,6 +190,7 @@ source_groups:
 ```yaml
 build:
   output: "myapp"
+  type: "executable" # executable | static | dynamic (default: executable)
 
   linker:
     flags: ["-lm", "-lpthread"]
@@ -211,6 +212,33 @@ build:
 
 **Important:** `source_groups` is required for each mode — explicitly control what gets compiled.
 
+### Output Types
+
+`build.type` selects the artifact. It is independent of `--mode`: a static
+library can be built in either debug or release. A mode may override the type
+with its own `type:` key, but the build level is the usual place.
+
+| `type`       | Produced with         | Notes                                                       |
+| ------------ | --------------------- | ----------------------------------------------------------- |
+| `executable` | compiler driver       | Default. Requires a `main`. Links with `LDFLAGS`.           |
+| `static`     | `ar rcs`              | No linker, no `main`. Honors `$AR` for cross-compilation.   |
+| `dynamic`    | compiler `-shared`    | Adds `-fPIC` at compile time automatically. No `main`.      |
+
+```yaml
+# Static library
+build:
+  output: "libmylib.a"
+  type: static
+  modes:
+    release:
+      output_dir: "build/lib"
+      source_groups: ["core"]
+```
+
+Name the output as you want it on disk (e.g. `libmylib.a`, `libmylib.so`).
+Dynamic libraries get `-fPIC` automatically; for static libraries set `$AR`
+when cross-compiling (e.g. `AR=aarch64-linux-gnu-ar`).
+
 ## Environment Variables
 
 Both scripts respect standard C/C++ environment variables:
@@ -221,6 +249,7 @@ Both scripts respect standard C/C++ environment variables:
 | `compiler.flags`         | `CFLAGS` / `CXXFLAGS` | Compilation flags    |
 | `compiler.defines`       | `CPPFLAGS`            | Preprocessor defines |
 | `build.linker.flags`     | `LDFLAGS`             | Linker flags         |
+| (static archiver)        | `AR`                  | Archiver for `type: static` (default `ar`) |
 
 Environment variables override config:
 

@@ -271,6 +271,19 @@ def main() -> None:
     # Set up environment variables from config
     env = setup_environment(config, mode_config)
 
+    # Output type is independent of mode: a static lib can be built debug OR
+    # release. Build-level 'type' is normal; a mode may override if ever needed.
+    output_type = mode_config.get("type", config["build"].get("type", "executable"))
+    if output_type not in ("executable", "static", "dynamic"):
+        print(f"Error: unknown type '{output_type}'"
+              " (use executable | static | dynamic)")
+        sys.exit(1)
+
+    # Dynamic libraries need position-independent code at COMPILE time.
+    if output_type == "dynamic":
+        flags_var = "CXXFLAGS" if "CXXFLAGS" in env else "CFLAGS"
+        env[flags_var] = (env.get(flags_var, "") + " -fPIC").strip()
+
     # Determine output directory
     output_dir = args.output or mode_config.get("output_dir", f"build/{args.mode}")
 
@@ -337,18 +350,25 @@ def main() -> None:
             print(f"Error compiling {source_file}")
             sys.exit(1)
 
-    # Link
+    # Produce the artifact according to type.
     output_path = Path(output_dir) / output_binary
-    link_cmd = build_link_command(config, object_files, str(output_path), env)
+    if output_type == "static":
+        ar = env.get("AR", "ar")                         # honors $AR for cross
+        cmd = [ar, "rcs", str(output_path)] + [str(o) for o in object_files]
+        action = "Archiving"
+    else:
+        cmd = build_link_command(config, object_files, str(output_path), env)
+        if output_type == "dynamic":
+            cmd.insert(1, "-shared")
+        action = "Linking"
 
     if args.verbose:
-        print(f"Link command: {' '.join(link_cmd)}")
-
-    print(f"Linking {output_binary}...")
+        print(f"{action} command: {' '.join(cmd)}")
+    print(f"{action} {output_binary}...")
     try:
-        subprocess.run(link_cmd, check=True, env=env)
+        subprocess.run(cmd, check=True, env=env)
     except subprocess.CalledProcessError:
-        print("Error linking")
+        print(f"Error: {action.lower()} failed")
         sys.exit(1)
 
     print(f"✓ Build complete: {output_path}")

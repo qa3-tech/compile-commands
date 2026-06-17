@@ -322,7 +322,84 @@ build:
       linker_flags: ["-Wl,--gc-sections"]
 ```
 
+## Example 7: Static and Shared Libraries
+
+Set `build.type` to produce a library instead of an executable. The type is
+independent of `--mode`, so the same config builds a debug or release library.
+
+```yaml
+project:
+  name: mylib
+  language: c
+  standard: c17
+
+compiler:
+  compiler_path: gcc
+  flags: ["-Wall", "-Wextra"]
+  defines: []
+
+source_groups:
+  - name: core
+    source_dirs: ["src/"]
+    include_dirs: ["include/"]
+    flags: []
+    defines: []
+
+build:
+  output: "libmylib.a"
+  type: static # ar rcs — no linker, no main()
+
+  modes:
+    debug:
+      output_dir: "build/debug"
+      source_groups: ["core"]
+      extra_flags: ["-g", "-O0"]
+
+    release:
+      output_dir: "build/release"
+      source_groups: ["core"]
+      extra_flags: ["-O2", "-DNDEBUG"]
+```
+
+```bash
+python compile_commands_build.py --mode debug    # build/debug/libmylib.a
+python compile_commands_build.py --mode release  # build/release/libmylib.a
+```
+
+For a shared library, switch the type and name. `-fPIC` is added automatically
+at compile time:
+
+```yaml
+build:
+  output: "libmylib.so" # or libmylib.dylib on macOS
+  type: dynamic
+
+  linker:
+    flags: ["-lm"]
+
+  modes:
+    release:
+      output_dir: "build/lib"
+      source_groups: ["core"]
+      extra_flags: ["-O2"]
+```
+
+Cross-compiling a static library: set `AR` alongside `CC`.
+
+```bash
+CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar \
+  python compile_commands_build.py --mode release
+```
+
 ## Key Points
+
+### Output Type Is Independent of Mode
+
+`build.type` (`executable`, `static`, `dynamic`) selects the artifact;
+`--mode` (`debug`, `release`) selects the flags. They combine freely — a
+release static library, a debug shared library, and so on. `static` archives
+with `ar` (no `main` needed); `dynamic` adds `-fPIC` and links with `-shared`.
+Default is `executable`.
 
 ### Mode-Specific Source Groups
 
