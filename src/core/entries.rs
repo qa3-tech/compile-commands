@@ -1,7 +1,7 @@
 //! Compile command entries and their JSON form.
 
-use crate::config::SourceGroup;
-use crate::plan::Plan;
+use crate::core::config::SourceGroup;
+use crate::core::plan::Plan;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -31,10 +31,58 @@ pub struct Duplicate {
     pub skipped_group: String,
 }
 
+/// A source file and the group whose flags compile it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OwnedFile {
+    pub group_name: String,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assigned {
+    pub files: Vec<OwnedFile>,
+    pub duplicates: Vec<Duplicate>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entries {
     pub entries: Vec<Entry>,
     pub duplicates: Vec<Duplicate>,
+}
+
+/// Gives each file to the first of the named groups that found it, in the
+/// order of `group_names`, and reports the rest as duplicates.
+#[must_use]
+pub fn assign(group_names: &[&str], discovered: &[GroupFiles]) -> Assigned {
+    let mut assigned = Assigned {
+        files: Vec::new(),
+        duplicates: Vec::new(),
+    };
+    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    let found = group_names.iter().flat_map(|group_name| {
+        discovered
+            .iter()
+            .filter(move |group| group.group_name == *group_name)
+            .flat_map(|group| &group.files)
+            .map(move |file| OwnedFile {
+                group_name: (*group_name).to_string(),
+                file: file.clone(),
+            })
+    });
+    for candidate in found {
+        match owners.get(&candidate.file) {
+            Some(owner) => assigned.duplicates.push(Duplicate {
+                file: candidate.file,
+                kept_group: owner.clone(),
+                skipped_group: candidate.group_name,
+            }),
+            None => {
+                owners.insert(candidate.file.clone(), candidate.group_name.clone());
+                assigned.files.push(candidate);
+            }
+        }
+    }
+    assigned
 }
 
 /// Object file for a source: `<output_dir>/obj/<group>/<source>.o`, so
@@ -91,41 +139,33 @@ pub fn arguments(plan: &Plan, group: &SourceGroup, source: &str, object: &str) -
 /// keeps the first group's flags and is reported as a duplicate.
 #[must_use]
 pub fn build(plan: &Plan, directory: &str, discovered: &[GroupFiles]) -> Entries {
-    let mut owning_group: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut entries = Vec::new();
-    let mut duplicates = Vec::new();
-
-    for group_files in discovered {
-        let Some(group) = plan
-            .groups
-            .iter()
-            .find(|group| group.name == group_files.group_name)
-        else {
-            continue;
-        };
-        for file in &group_files.files {
-            if let Some(kept_group) = owning_group.get(file.as_str()) {
-                duplicates.push(Duplicate {
-                    file: file.clone(),
-                    kept_group: (*kept_group).to_string(),
-                    skipped_group: group.name.clone(),
-                });
-                continue;
-            }
-            owning_group.insert(file.as_str(), group.name.as_str());
-            let object = object_path(&plan.output_dir, &group.name, file);
-            entries.push(Entry {
+    let group_names: Vec<&str> = plan
+        .groups
+        .iter()
+        .map(|group| group.name.as_str())
+        .collect();
+    let assigned = assign(&group_names, discovered);
+    let mut entries: Vec<Entry> = assigned
+        .files
+        .iter()
+        .filter_map(|owned| {
+            let group = plan
+                .groups
+                .iter()
+                .find(|group| group.name == owned.group_name)?;
+            let object = object_path(&plan.output_dir, &group.name, &owned.file);
+            Some(Entry {
                 directory: directory.to_string(),
-                arguments: arguments(plan, group, file, &object),
-                file: file.clone(),
+                arguments: arguments(plan, group, &owned.file, &object),
+                file: owned.file.clone(),
                 output: object,
-            });
-        }
-    }
+            })
+        })
+        .collect();
     entries.sort_by(|left, right| left.file.cmp(&right.file));
     Entries {
         entries,
-        duplicates,
+        duplicates: assigned.duplicates,
     }
 }
 

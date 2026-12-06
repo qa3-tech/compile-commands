@@ -1,21 +1,13 @@
 //! Which files count as sources, and which paths `exclude_patterns` removes.
 
-use crate::plan::Language;
 use std::path::{Component, Path};
 
+/// Whether the path ends in one of the extensions, given without the dot.
 #[must_use]
-pub fn source_extensions(language: Language) -> &'static [&'static str] {
-    match language {
-        Language::C => &["c"],
-        Language::Cpp => &["cpp", "cc", "cxx"],
-    }
-}
-
-#[must_use]
-pub fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+pub fn has_extension(path: &Path, extensions: &[String]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extensions.contains(&extension))
+        .is_some_and(|extension| extensions.iter().any(|wanted| wanted == extension))
 }
 
 /// Pattern forms:
@@ -43,8 +35,6 @@ fn matches_pattern(path: &Path, pattern: &str) -> bool {
 }
 
 fn has_component(path: &Path, name: &str) -> bool {
-    path.components().any(|component| match component {
-        Component::Normal(part) => part == name,
-        _ => false,
-    })
+    path.components()
+        .any(|component| matches!(component, Component::Normal(part) if part == name))
 }

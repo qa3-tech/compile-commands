@@ -5,7 +5,6 @@
 - writes `compile_commands.json`, so clangd-based editors (Neovim, Zed, VS Code, Helix and others) resolve symbols, includes and flags
 - builds your executables and libraries, recompiling only what changed, and copies the files each one needs
 
-No makefiles. No CMake. One YAML file and one binary.
 
 ## The Problem
 
@@ -36,12 +35,11 @@ cargo install --path .
 ```yaml
 project:
   name: game
-  language: c
-  standard: c23
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
+  flags: ["-std=c23", "-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
 
 source_groups:
   - name: engine
@@ -154,11 +152,11 @@ A build that finds nothing to do prints `Up to date: <output_dir>`. A failed com
 
 `c2` runs only the flags `project.yaml` (or the environment) gives it. The rest is the minimum to run each step:
 
-- `-std=<standard>`, `-I<dir>` and `-D<define>`, written from `standard`, `include_dirs`, `external_includes` and `defines`
+- `-I<dir>` and `-D<define>`, written from `include_dirs`, `external_includes` and `defines`
 - `-c -o <object> <source>` to compile, and `-o <output>` to link
 - `ar rcs <library> <objects>` to archive a static library
 
-`compiler_path` (or `CC`/`CXX`) picks the program. Any compiler that takes those few flags works: GCC, Clang, their cross-compilers, and MinGW or Clang on Windows. MSVC's `cl.exe` uses `/c`, `/Fo`, `/I` and `/D`, and links with `link.exe` and `lib.exe`, so it is not supported.
+`compiler_path` (or `CC`) picks the program, and the language standard is a flag like any other (`-std=c23`). Any compiler that takes those few flags works: GCC, Clang, their cross-compilers, and MinGW or Clang on Windows. MSVC's `cl.exe` uses `/c`, `/Fo`, `/I` and `/D`, and links with `link.exe` and `lib.exe`, so it is not supported.
 
 ## Using c2 Beside Make
 
@@ -183,7 +181,7 @@ Each entry lists its arguments as an array, so paths and defines with spaces nee
 ]
 ```
 
-Arguments come in this order: compiler, `-std`, compile flags, defines, the group's flags, include directories (group, then `external_includes`), the group's defines, then `-c -o <object> <file>`. They are exactly what `build` runs.
+Arguments come in this order: compiler, compile flags, defines, the group's flags, include directories (group, then `external_includes`), the group's defines, then `-c -o <object> <file>`. They are exactly what `build` runs.
 
 Without `--target`, every source group is listed. With `--target`, only that target's groups and those of the libraries it links. Entries are sorted by file; a file that two listed groups both find keeps the first group's flags, with a warning.
 
@@ -198,12 +196,11 @@ Unknown keys are errors, so a typo such as `source_dir` stops `c2` with its line
 ```yaml
 project:
   name: my-project
-  language: c   # c, or c++ / cpp / cxx
-  standard: c23 # passed as -std=; omit to use the compiler's default
+  language: [c] # required: source extensions, without the dot
 
 compiler:
-  compiler_path: gcc # default: gcc for C, g++ for C++
-  flags: ["-Wall", "-Wextra", "-g"]
+  compiler_path: gcc # required
+  flags: ["-std=c23", "-Wall", "-Wextra", "-g"] # every flag, standard included
   defines: ["_GNU_SOURCE", "DEBUG"]
 
 source_groups:
@@ -226,7 +223,25 @@ build:
   modes: {}                    # see Targets and Modes
 ```
 
-C projects compile `.c` files; C++ projects compile `.cpp`, `.cc` and `.cxx`.
+`language` lists the extensions to compile: `[c]` compiles `.c` files, `[cpp, c]` compiles both. One compiler and one set of flags compile every file:
+
+- A C++ project with `g++` or `clang++` compiles its `.c` files as C++. C that is also valid C++ builds; C-only code (a variable named `class`, `malloc` without a cast) fails to compile.
+- A C project with `gcc` compiles a `.cpp` file as C++ (with a warning about a C `-std`), then fails to link, since `gcc` does not link the C++ library.
+
+C files compiled as C++ get C++ symbol names, so an `extern "C"` declaration of them fails to link. To compile them as C, give them their own group and pass the language and standard as group flags:
+
+```yaml
+compiler:
+  compiler_path: g++
+  flags: ["-Wall"]
+source_groups:
+  - name: main
+    source_dirs: ["src/"]
+    flags: ["-std=c++20"]
+  - name: c_code
+    source_dirs: ["csrc/"]
+    flags: ["-x", "c", "-std=c17"]
+```
 
 `exclude_patterns`, applied below each source directory:
 
@@ -244,11 +259,13 @@ Set variables replace the matching config values, even when set to an empty stri
 
 | YAML config                                   | Environment variable  |
 | --------------------------------------------- | --------------------- |
-| `compiler.compiler_path`                      | `CC` / `CXX`          |
-| `compiler.flags` and a mode's `extra_flags`   | `CFLAGS` / `CXXFLAGS` |
-| `compiler.defines`                            | `CPPFLAGS`            |
-| `build.linker.flags` and a mode's `linker_flags` | `LDFLAGS`          |
-| the archiver, `ar`                            | `AR`                  |
+| `compiler.compiler_path`                         | `CC`       |
+| `compiler.flags` and a mode's `extra_flags`      | `CFLAGS`   |
+| `compiler.defines`                               | `CPPFLAGS` |
+| `build.linker.flags` and a mode's `linker_flags` | `LDFLAGS`  |
+| the archiver, `ar`                               | `AR`       |
+
+`c2` reads `CC` and `CFLAGS` for C and C++ projects alike, since one compiler compiles every file.
 
 A target's own `linker_flags` always apply. Flag variables are split like a shell would split them, so `CFLAGS='-DNAME="two words"'` stays one argument.
 
@@ -280,16 +297,28 @@ compiler:
 - Unknown config keys, modes, groups and targets, link cycles and unterminated quotes in flag variables are errors.
 - A project with no source files exits 1 instead of printing a warning and exiting 0.
 - `watch` follows config changes and writes only when the result changes.
+- `project.language` lists source extensions (`[c]`, `[cpp, c]`), and `compiler.compiler_path` is required.
+- `project.standard` is gone; put `-std=...` in `compiler.flags`. Old configs fail with a hint that shows the fix.
+- `CXX` and `CXXFLAGS` are no longer read; `CC` and `CFLAGS` apply to every project.
 - There is no `--clean`; delete the output folder instead. The old one removed every file without an extension in it.
 
 ## Development
 
 ```bash
-cargo test      # TestFerrum suites in tests/c2.rs; the real-build suite needs gcc
+cargo test      # tests/c2/main.rs runs one suite per file; the real-build suite needs gcc
 cargo clippy --all-targets
 ```
 
-The pure modules (`cli`, `config`, `plan`, `targets`, `flags`, `discovery`, `entries`, `build_plan`, `depfile`, `watch`) hold every decision. `app` and `builder` read files, the environment and directories, run tools, and write.
+```
+src/main.rs         calls cli::run
+src/cli.rs          parses arguments, dispatches to a subcommand
+src/commands/       generate.rs, watch.rs, build.rs: one file per subcommand
+src/project.rs      effects the subcommands share: config, discovery, writing
+src/core/           pure: config, plan, targets, flags, discovery, entries,
+                    build_plan, depfile, watch_state
+```
+
+`core` holds every decision and touches no files, processes or environment. `commands` and `project` read, run tools and write.
 
 ## Philosophy
 

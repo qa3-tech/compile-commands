@@ -38,13 +38,10 @@ pub fn split(text: &str) -> Split {
     while let Some(character) = characters.next() {
         match scan.quote {
             Quote::None => scan_unquoted(&mut scan, character, &mut characters),
-            Quote::Single => {
-                if character == '\'' {
-                    scan.quote = Quote::None;
-                } else {
-                    scan.current.push(character);
-                }
-            }
+            Quote::Single => match character {
+                '\'' => scan.quote = Quote::None,
+                other => scan.current.push(other),
+            },
             Quote::Double => scan_double_quoted(&mut scan, character, &mut characters),
         }
     }

@@ -2,10 +2,10 @@
 //! once, link or archive each target in order, copy each target's files.
 //! Also decides staleness from modification times gathered by the edge.
 
-use crate::entries::{self, Duplicate, GroupFiles};
-use crate::plan::Plan;
-use crate::targets::{self, ResolvedTarget, TargetKind};
-use std::collections::BTreeMap;
+use crate::core::entries::{self, Duplicate, GroupFiles};
+use crate::core::plan::Plan;
+use crate::core::targets::{self, ResolvedTarget, TargetKind};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -83,82 +83,66 @@ pub fn command_text(arguments: &[String]) -> String {
 
 #[must_use]
 pub fn build_plan(plan: &Plan, discovered: &[GroupFiles]) -> BuildPlan {
-    let mut compiles: Vec<CompileStep> = Vec::new();
-    let mut duplicates = Vec::new();
-    let mut empty_targets = Vec::new();
-    let mut links = Vec::new();
-    let mut copies = Vec::new();
+    let mut steps = BuildPlan {
+        compiles: Vec::new(),
+        links: Vec::new(),
+        copies: Vec::new(),
+        duplicates: Vec::new(),
+        empty_targets: Vec::new(),
+    };
+    let mut compiled: BTreeSet<String> = BTreeSet::new();
 
     for target in &plan.targets {
-        let objects = target_objects(plan, target, discovered, &mut compiles, &mut duplicates);
+        let objects = target_objects(plan, target, discovered, &mut compiled, &mut steps);
         if objects.is_empty() {
-            empty_targets.push(target.name.clone());
+            steps.empty_targets.push(target.name.clone());
             continue;
         }
-        links.push(link_step(plan, target, objects));
-        copies.extend(target.files.iter().map(|copy| CopyStep {
-            target: target.name.clone(),
-            from: copy.from.clone(),
-            to: copy_destination(&plan.output_dir, &copy.from, copy.to.as_deref()),
-        }));
+        steps.links.push(link_step(plan, target, objects));
+        steps
+            .copies
+            .extend(target.files.iter().map(|copy| CopyStep {
+                target: target.name.clone(),
+                from: copy.from.clone(),
+                to: copy_destination(&plan.output_dir, &copy.from, copy.to.as_deref()),
+            }));
     }
-    BuildPlan {
-        compiles,
-        links,
-        copies,
-        duplicates,
-        empty_targets,
-    }
+    steps
 }
 
-/// Objects of one target. Adds compile steps for objects not seen before; a
-/// file found by two of the target's groups keeps the first.
+/// Objects of one target. Adds a compile step for each object not compiled
+/// yet; a file found by two of the target's groups keeps the first.
 fn target_objects(
     plan: &Plan,
     target: &ResolvedTarget,
     discovered: &[GroupFiles],
-    compiles: &mut Vec<CompileStep>,
-    duplicates: &mut Vec<Duplicate>,
+    compiled: &mut BTreeSet<String>,
+    steps: &mut BuildPlan,
 ) -> Vec<String> {
-    let mut owning_group: BTreeMap<String, String> = BTreeMap::new();
+    let group_names: Vec<&str> = target.source_groups.iter().map(String::as_str).collect();
+    let assigned = entries::assign(&group_names, discovered);
+    steps.duplicates.extend(assigned.duplicates);
     let mut objects = Vec::new();
-    for group_name in &target.source_groups {
+    for owned in assigned.files {
         let Some(group) = plan
             .build_groups
             .iter()
-            .find(|group| &group.name == group_name)
+            .find(|group| group.name == owned.group_name)
         else {
             continue;
         };
-        let files = discovered
-            .iter()
-            .filter(|found| &found.group_name == group_name)
-            .flat_map(|found| &found.files);
-        for file in files {
-            if let Some(kept_group) = owning_group.get(file) {
-                duplicates.push(Duplicate {
-                    file: file.clone(),
-                    kept_group: kept_group.clone(),
-                    skipped_group: group_name.clone(),
-                });
-                continue;
-            }
-            owning_group.insert(file.clone(), group_name.clone());
-            let object = entries::object_path(&plan.output_dir, group_name, file);
-            if !compiles.iter().any(|step| step.object == object) {
-                let depfile = depfile_path(&object);
-                let arguments = entries::arguments(plan, group, file, &object);
-                compiles.push(CompileStep {
-                    group: group_name.clone(),
-                    source: file.clone(),
-                    command_file: format!("{object}.command"),
-                    object: object.clone(),
-                    depfile,
-                    arguments,
-                });
-            }
-            objects.push(object);
+        let object = entries::object_path(&plan.output_dir, &group.name, &owned.file);
+        if compiled.insert(object.clone()) {
+            steps.compiles.push(CompileStep {
+                group: group.name.clone(),
+                arguments: entries::arguments(plan, group, &owned.file, &object),
+                depfile: depfile_path(&object),
+                command_file: format!("{object}.command"),
+                object: object.clone(),
+                source: owned.file,
+            });
         }
+        objects.push(object);
     }
     objects
 }
@@ -170,31 +154,27 @@ fn link_step(plan: &Plan, target: &ResolvedTarget, objects: Vec<String>) -> Link
         .join(format!("{}.link.command", target.name))
         .to_string_lossy()
         .into_owned();
-    if target.kind == TargetKind::Static {
-        let arguments = [plan.archiver.clone(), "rcs".to_string(), output.clone()]
+    let inputs: Vec<String> = match target.kind {
+        TargetKind::Static => objects,
+        TargetKind::Executable | TargetKind::Dynamic => {
+            let libraries = targets::link_closure(&plan.targets, target)
+                .into_iter()
+                .map(|library| output_path(&plan.output_dir, &library.output_file));
+            objects.into_iter().chain(libraries).collect()
+        }
+    };
+    let arguments = match target.kind {
+        TargetKind::Static => [plan.archiver.clone(), "rcs".to_string(), output.clone()]
             .into_iter()
-            .chain(objects.iter().cloned())
-            .collect();
-        return LinkStep {
-            target: target.name.clone(),
-            kind: target.kind,
-            output,
-            inputs: objects,
-            command_file,
-            arguments,
-        };
-    }
-    let libraries: Vec<String> = targets::link_closure(&plan.targets, target)
-        .iter()
-        .map(|library| output_path(&plan.output_dir, &library.output_file))
-        .collect();
-    let inputs: Vec<String> = objects.into_iter().chain(libraries).collect();
-    let arguments = std::iter::once(plan.compiler.clone())
-        .chain(inputs.iter().cloned())
-        .chain(plan.linker_flags.iter().cloned())
-        .chain(target.linker_flags.iter().cloned())
-        .chain(["-o".to_string(), output.clone()])
-        .collect();
+            .chain(inputs.iter().cloned())
+            .collect(),
+        TargetKind::Executable | TargetKind::Dynamic => std::iter::once(plan.compiler.clone())
+            .chain(inputs.iter().cloned())
+            .chain(plan.linker_flags.iter().cloned())
+            .chain(target.linker_flags.iter().cloned())
+            .chain(["-o".to_string(), output.clone()])
+            .collect(),
+    };
     LinkStep {
         target: target.name.clone(),
         kind: target.kind,

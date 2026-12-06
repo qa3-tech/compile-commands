@@ -1,6 +1,6 @@
 //! Watch mode as one state and one step: each tick's outcome goes in, the next
 //! state, messages to show and an optional write come out. The driver in
-//! `app` performs the write and the sleep.
+//! `commands::watch` performs the write and the sleep.
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchState {
@@ -83,18 +83,15 @@ fn rendered_step(
         messages.extend(warnings.iter().cloned().map(Message::Warning));
     }
     let changed = state.written_text.as_ref() != Some(&text);
-    if changed {
-        let verb = if state.written_text.is_none() {
-            "generated"
-        } else {
-            "updated"
-        };
+    let status = match &state.written_text {
+        None => Some("generated"),
+        Some(_) if changed => Some("updated"),
+        Some(_) if state.shown_error.is_some() => Some("is current again"),
+        Some(_) => None,
+    };
+    if let Some(status) = status {
         messages.push(Message::Info(format!(
-            "{output_path} {verb} ({entry_count} entries)"
-        )));
-    } else if state.shown_error.is_some() {
-        messages.push(Message::Info(format!(
-            "{output_path} is current again ({entry_count} entries)"
+            "{output_path} {status} ({entry_count} entries)"
         )));
     }
     StepOutput {

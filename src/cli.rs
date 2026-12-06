@@ -1,4 +1,7 @@
-//! Command-line parsing. Pure: arguments in, a command out.
+//! The entry point: parses arguments (pure), then dispatches to a subcommand.
+
+use crate::commands;
+use std::process::ExitCode;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -55,8 +58,7 @@ Options:
   -j, --jobs <count>      build only: compiles at once, 1 to 256 (default: CPU count)
 
 Environment:
-  CC, CXX, CFLAGS, CXXFLAGS, CPPFLAGS, LDFLAGS, AR replace the matching config
-  values when set.";
+  CC, CFLAGS, CPPFLAGS, LDFLAGS, AR replace the matching config values when set.";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Subcommand {
@@ -85,6 +87,28 @@ pub fn default_options() -> Options {
         mode: None,
         target_names: Vec::new(),
         verbose: false,
+    }
+}
+
+/// Runs the command the arguments name. Called by `main`.
+#[must_use]
+pub fn run(arguments: &[String]) -> ExitCode {
+    match parse(arguments) {
+        Command::Help => {
+            println!("{HELP}");
+            ExitCode::SUCCESS
+        }
+        Command::Version => {
+            println!("c2 {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Command::Invalid(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+        Command::Generate(options) => commands::generate::run(&options),
+        Command::Watch(watch_options) => commands::watch::run(&watch_options),
+        Command::Build(build_options) => commands::build::run(&build_options),
     }
 }
 
@@ -132,7 +156,7 @@ fn parse_options(arguments: &[String], subcommand: Subcommand) -> Parsing {
 
     while index < arguments.len() {
         let flag = arguments[index].as_str();
-        if matches!(flag, "-v" | "--verbose") {
+        if let "-v" | "--verbose" = flag {
             parsed.options.verbose = true;
             index += 1;
             continue;
@@ -150,24 +174,20 @@ fn parse_options(arguments: &[String], subcommand: Subcommand) -> Parsing {
             "-m" | "--mode" => parsed.options.mode = Some(value.clone()),
             "-t" | "--target" => parsed.options.target_names.push(value.clone()),
             "-i" | "--interval" if subcommand == Subcommand::Watch => {
-                match parse_bounded(value, MAX_INTERVAL_SECONDS) {
-                    Some(seconds) => parsed.interval_seconds = seconds,
-                    None => {
-                        return Parsing::Invalid(format!(
-                            "--interval needs whole seconds from 1 to {MAX_INTERVAL_SECONDS}, got: {value}"
-                        ));
-                    }
-                }
+                let Some(seconds) = parse_bounded(value, MAX_INTERVAL_SECONDS) else {
+                    return Parsing::Invalid(format!(
+                        "--interval needs whole seconds from 1 to {MAX_INTERVAL_SECONDS}, got: {value}"
+                    ));
+                };
+                parsed.interval_seconds = seconds;
             }
             "-j" | "--jobs" if subcommand == Subcommand::Build => {
-                match parse_bounded(value, MAX_JOBS as u64) {
-                    Some(jobs) => parsed.jobs = usize::try_from(jobs).ok(),
-                    None => {
-                        return Parsing::Invalid(format!(
-                            "--jobs needs a count from 1 to {MAX_JOBS}, got: {value}"
-                        ));
-                    }
-                }
+                let Some(jobs) = parse_bounded(value, MAX_JOBS as u64) else {
+                    return Parsing::Invalid(format!(
+                        "--jobs needs a count from 1 to {MAX_JOBS}, got: {value}"
+                    ));
+                };
+                parsed.jobs = usize::try_from(jobs).ok();
             }
             _ => {
                 return Parsing::Invalid(format!(

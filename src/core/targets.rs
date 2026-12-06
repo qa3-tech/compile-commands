@@ -2,7 +2,7 @@
 //! target of an older mode-based config, validates them and orders them so
 //! every target comes after the libraries it links.
 
-use crate::config::{Config, FileCopy, Target};
+use crate::core::config::{Config, FileCopy, Target};
 use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,13 +122,12 @@ pub fn select(targets: &[ResolvedTarget], names: &[String]) -> Resolved {
         }
         let Some(target) = targets.iter().find(|target| target.name == name) else {
             let available: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+            let listed = match available.as_slice() {
+                [] => "none".to_string(),
+                names => names.join(", "),
+            };
             return Resolved::Invalid(format!(
-                "target '{name}' does not exist (available: {})",
-                if available.is_empty() {
-                    "none".to_string()
-                } else {
-                    available.join(", ")
-                }
+                "target '{name}' does not exist (available: {listed})"
             ));
         };
         pending.extend(target.link_targets.iter().cloned());
@@ -176,15 +175,16 @@ fn implicit_target(config: &Config, mode_name: Option<&str>, platform: Platform)
         .output_type
         .clone()
         .or_else(|| config.build.output_type.clone());
-    let kind = match type_text.as_deref().map(parse_kind) {
+    let kind = match type_text.as_deref() {
         None => TargetKind::Executable,
-        Some(Some(kind)) => kind,
-        Some(None) => return Resolved::Invalid(unknown_kind(type_text.as_deref().unwrap_or(""))),
+        Some(text) => match parse_kind(text) {
+            Some(kind) => kind,
+            None => return Resolved::Invalid(unknown_kind(text)),
+        },
     };
-    let name = if config.project.name.is_empty() {
-        "app".to_string()
-    } else {
-        config.project.name.clone()
+    let name = match config.project.name.as_str() {
+        "" => "app".to_string(),
+        name => name.to_string(),
     };
     let output_file = mode
         .output_name
@@ -291,32 +291,36 @@ fn check_groups(config: &Config, target: &ResolvedTarget) -> Option<String> {
 }
 
 fn check_links(targets: &[ResolvedTarget]) -> Option<String> {
-    for target in targets {
-        for linked_name in &target.link_targets {
-            if linked_name == &target.name {
-                return Some(format!("target '{}' links itself", target.name));
-            }
-            match targets
-                .iter()
-                .find(|candidate| &candidate.name == linked_name)
-            {
-                None => {
-                    return Some(format!(
-                        "target '{}' links '{linked_name}', which is not a target",
-                        target.name
-                    ));
-                }
-                Some(linked) if linked.kind == TargetKind::Executable => {
-                    return Some(format!(
-                        "target '{}' links '{linked_name}', an executable; only libraries can be linked",
-                        target.name
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
+    targets.iter().find_map(|target| {
+        target
+            .link_targets
+            .iter()
+            .find_map(|linked_name| link_problem(targets, target, linked_name))
+    })
+}
+
+fn link_problem(
+    targets: &[ResolvedTarget],
+    target: &ResolvedTarget,
+    linked_name: &str,
+) -> Option<String> {
+    if linked_name == target.name {
+        return Some(format!("target '{}' links itself", target.name));
     }
-    None
+    match targets
+        .iter()
+        .find(|candidate| candidate.name == linked_name)
+    {
+        None => Some(format!(
+            "target '{}' links '{linked_name}', which is not a target",
+            target.name
+        )),
+        Some(linked) if linked.kind == TargetKind::Executable => Some(format!(
+            "target '{}' links '{linked_name}', an executable; only libraries can be linked",
+            target.name
+        )),
+        Some(_) => None,
+    }
 }
 
 /// Orders targets so each comes after everything it links, keeping the

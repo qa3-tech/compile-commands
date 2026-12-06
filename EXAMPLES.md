@@ -5,12 +5,11 @@
 ```yaml
 project:
   name: simple-server
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-Wpedantic", "-g"]
+  flags: ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-g"]
   defines: ["_GNU_SOURCE", "DEBUG"]
 
 source_groups:
@@ -49,12 +48,11 @@ build:
 ```yaml
 project:
   name: fast-parser
-  language: c++
-  standard: c++20
+  language: [cpp]
 
 compiler:
   compiler_path: clang++
-  flags: ["-Wall", "-Wextra", "-Werror", "-fcolor-diagnostics"]
+  flags: ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fcolor-diagnostics"]
   defines: ["_FORTIFY_SOURCE=2"]
 
 source_groups:
@@ -99,12 +97,11 @@ build:
 ```yaml
 project:
   name: embedded-app
-  language: c
-  standard: c99
+  language: [c]
 
 compiler:
   compiler_path: arm-linux-gnueabihf-gcc
-  flags: ["-Wall", "-Wextra", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=hard"]
+  flags: ["-std=c99", "-Wall", "-Wextra", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=hard"]
   defines: ["ARM_TARGET", "EMBEDDED"]
 
 source_groups:
@@ -149,12 +146,11 @@ build:
 ```yaml
 project:
   name: win-tool
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: x86_64-w64-mingw32-gcc
-  flags: ["-Wall", "-Wextra", "-municode"]
+  flags: ["-std=c11", "-Wall", "-Wextra", "-municode"]
   defines: ["UNICODE", "_UNICODE", "WINVER=0x0601"]
 
 source_groups:
@@ -199,12 +195,11 @@ build:
 ```yaml
 project:
   name: http-server
-  language: c
-  standard: c17
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-Wshadow", "-Wformat=2", "-g"]
+  flags: ["-std=c17", "-Wall", "-Wextra", "-Wshadow", "-Wformat=2", "-g"]
   defines: ["_POSIX_C_SOURCE=200809L", "_DEFAULT_SOURCE"]
 
 source_groups:
@@ -262,13 +257,13 @@ build:
 ```yaml
 project:
   name: riscv-firmware
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: riscv64-unknown-elf-gcc
   flags:
     [
+      "-std=c11",
       "-Wall",
       "-Wextra",
       "-march=rv64imac",
@@ -331,12 +326,11 @@ lists `source_groups` describes one target, typed by `build.type` and named by
 ```yaml
 project:
   name: mylib
-  language: c
-  standard: c17
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra"]
+  flags: ["-std=c17", "-Wall", "-Wextra"]
   defines: []
 
 source_groups:
@@ -381,12 +375,11 @@ come from this config.
 ```yaml
 project:
   name: game
-  language: c
-  standard: c23
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
+  flags: ["-std=c23", "-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
 
 source_groups:
   - name: engine
@@ -521,12 +514,14 @@ Patterns apply below each source directory, so listing a directory in
 - `-fstack-protector-strong` - Stack canaries
 - `-D_FORTIFY_SOURCE=2` - Buffer overflow detection
 
-### Language Standards
+### Extensions and Standards
 
-- C: `c89`, `c99`, `c11`, `c17`, `c23`
-- C++: `c++11`, `c++14`, `c++17`, `c++20`, `c++23`
+`project.language` lists the source extensions to compile, without the dot: `[c]`, `[cpp]`, or `[cpp, c]` for a C++ project with some C files. One compiler compiles every file, so a mixed project needs a C++ compiler, and its C files must also be valid C++.
 
-The value passes straight to `-std=`, so any standard your compiler accepts works.
+The standard is a compiler flag like any other, so it goes in `compiler.flags`:
+
+- C: `-std=c89`, `-std=c99`, `-std=c11`, `-std=c17`, `-std=c23`
+- C++: `-std=c++11`, `-std=c++14`, `-std=c++17`, `-std=c++20`, `-std=c++23`
 
 ## Usage Tips
 

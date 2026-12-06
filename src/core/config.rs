@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub project: Project,
-    #[serde(default = "empty_compiler")]
     pub compiler: Compiler,
     #[serde(default)]
     pub source_groups: Vec<SourceGroup>,
@@ -17,6 +16,47 @@ pub struct Config {
     pub targets: Vec<Target>,
     #[serde(default = "empty_build")]
     pub build: Build,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    #[serde(default)]
+    pub name: String,
+    /// Source file extensions without the dot, such as `[c]` or `[cpp, c]`.
+    pub language: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Compiler {
+    pub compiler_path: String,
+    /// Every compile flag, including `-std=...`; c2 adds none of its own.
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub defines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceGroup {
+    pub name: String,
+    #[serde(default)]
+    pub source_dirs: Vec<String>,
+    #[serde(default)]
+    pub include_dirs: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    #[serde(default)]
+    pub defines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dependencies {
+    #[serde(default)]
+    pub external_includes: Vec<String>,
 }
 
 /// An artifact to produce: an executable, a static library or a shared library.
@@ -46,47 +86,6 @@ pub struct FileCopy {
     pub from: String,
     /// Path inside the output folder; defaults to the source's file name.
     pub to: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Project {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default = "default_language")]
-    pub language: String,
-    pub standard: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Compiler {
-    pub compiler_path: Option<String>,
-    #[serde(default)]
-    pub flags: Vec<String>,
-    #[serde(default)]
-    pub defines: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SourceGroup {
-    pub name: String,
-    #[serde(default)]
-    pub source_dirs: Vec<String>,
-    #[serde(default)]
-    pub include_dirs: Vec<String>,
-    #[serde(default)]
-    pub flags: Vec<String>,
-    #[serde(default)]
-    pub defines: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Dependencies {
-    #[serde(default)]
-    pub external_includes: Vec<String>,
 }
 
 /// Build settings shared by every target. Without `targets`, `output`, `type`
@@ -134,29 +133,53 @@ pub enum ConfigParse {
     Invalid(String),
 }
 
+/// A fix to show when every phrase appears in a parse error.
+struct Hint {
+    phrases: &'static [&'static str],
+    fix: &'static str,
+}
+
+/// Fixes for configs written before `language` became a list and before
+/// `standard` moved into `compiler.flags`.
+const HINTS: [Hint; 4] = [
+    Hint {
+        phrases: &["unknown field `standard`"],
+        fix: "project.standard is gone: put the flag in compiler.flags, such as -std=c23",
+    },
+    Hint {
+        phrases: &["language:", "expected sequence"],
+        fix: "project.language lists source extensions: language: [c]",
+    },
+    Hint {
+        phrases: &["missing field `language`"],
+        fix: "add the source extensions to project, such as language: [c]",
+    },
+    Hint {
+        phrases: &["missing field `compiler"],
+        fix: "set the compiler, such as compiler: {compiler_path: gcc}",
+    },
+];
+
 /// Parses `project.yaml` text.
 #[must_use]
 pub fn parse(text: &str) -> ConfigParse {
     match serde_saphyr::from_str::<Config>(text) {
         Ok(config) => ConfigParse::Parsed(Box::new(config)),
-        Err(error) => ConfigParse::Invalid(error.to_string()),
+        Err(error) => ConfigParse::Invalid(with_hints(&error.to_string())),
     }
 }
 
-fn default_language() -> String {
-    "c".to_string()
+fn with_hints(message: &str) -> String {
+    HINTS
+        .iter()
+        .filter(|hint| hint.phrases.iter().all(|phrase| message.contains(phrase)))
+        .fold(message.to_string(), |text, hint| {
+            format!("{text}\nhint: {}", hint.fix)
+        })
 }
 
 fn default_target_type() -> String {
     "executable".to_string()
-}
-
-fn empty_compiler() -> Compiler {
-    Compiler {
-        compiler_path: None,
-        flags: Vec::new(),
-        defines: Vec::new(),
-    }
 }
 
 fn empty_dependencies() -> Dependencies {
