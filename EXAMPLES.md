@@ -5,12 +5,11 @@
 ```yaml
 project:
   name: simple-server
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-Wpedantic", "-g"]
+  flags: ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-g"]
   defines: ["_GNU_SOURCE", "DEBUG"]
 
 source_groups:
@@ -49,12 +48,11 @@ build:
 ```yaml
 project:
   name: fast-parser
-  language: c++
-  standard: c++20
+  language: [cpp]
 
 compiler:
   compiler_path: clang++
-  flags: ["-Wall", "-Wextra", "-Werror", "-fcolor-diagnostics"]
+  flags: ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fcolor-diagnostics"]
   defines: ["_FORTIFY_SOURCE=2"]
 
 source_groups:
@@ -99,12 +97,11 @@ build:
 ```yaml
 project:
   name: embedded-app
-  language: c
-  standard: c99
+  language: [c]
 
 compiler:
   compiler_path: arm-linux-gnueabihf-gcc
-  flags: ["-Wall", "-Wextra", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=hard"]
+  flags: ["-std=c99", "-Wall", "-Wextra", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=hard"]
   defines: ["ARM_TARGET", "EMBEDDED"]
 
 source_groups:
@@ -149,12 +146,11 @@ build:
 ```yaml
 project:
   name: win-tool
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: x86_64-w64-mingw32-gcc
-  flags: ["-Wall", "-Wextra", "-municode"]
+  flags: ["-std=c11", "-Wall", "-Wextra", "-municode"]
   defines: ["UNICODE", "_UNICODE", "WINVER=0x0601"]
 
 source_groups:
@@ -199,12 +195,11 @@ build:
 ```yaml
 project:
   name: http-server
-  language: c
-  standard: c17
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-Wshadow", "-Wformat=2", "-g"]
+  flags: ["-std=c17", "-Wall", "-Wextra", "-Wshadow", "-Wformat=2", "-g"]
   defines: ["_POSIX_C_SOURCE=200809L", "_DEFAULT_SOURCE"]
 
 source_groups:
@@ -262,13 +257,13 @@ build:
 ```yaml
 project:
   name: riscv-firmware
-  language: c
-  standard: c11
+  language: [c]
 
 compiler:
   compiler_path: riscv64-unknown-elf-gcc
   flags:
     [
+      "-std=c11",
       "-Wall",
       "-Wextra",
       "-march=rv64imac",
@@ -324,30 +319,28 @@ build:
 
 ## Example 7: Static and Shared Libraries
 
-Set `build.type` to produce a library instead of an executable. The type is
-independent of `--mode`, so the same config builds a debug or release library.
+This config uses the older mode-based form: without `targets`, a mode that
+lists `source_groups` describes one target, typed by `build.type` and named by
+`build.output`. Example 8 shows the same library as a target.
 
 ```yaml
 project:
   name: mylib
-  language: c
-  standard: c17
+  language: [c]
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra"]
+  flags: ["-std=c17", "-Wall", "-Wextra"]
   defines: []
 
 source_groups:
   - name: core
     source_dirs: ["src/"]
     include_dirs: ["include/"]
-    flags: []
-    defines: []
 
 build:
   output: "libmylib.a"
-  type: static # ar rcs — no linker, no main()
+  type: static
 
   modes:
     debug:
@@ -362,80 +355,126 @@ build:
 ```
 
 ```bash
-python compile_commands_build.py --mode debug    # build/debug/libmylib.a
-python compile_commands_build.py --mode release  # build/release/libmylib.a
+c2 build --mode debug       # build/debug/libmylib.a
+c2 build --mode release     # build/release/libmylib.a
+c2 generate --mode release  # the release groups and extra_flags, for your editor
 ```
 
-For a shared library, switch the type and name. `-fPIC` is added automatically
-at compile time:
-
-```yaml
-build:
-  output: "libmylib.so" # or libmylib.dylib on macOS
-  type: dynamic
-
-  linker:
-    flags: ["-lm"]
-
-  modes:
-    release:
-      output_dir: "build/lib"
-      source_groups: ["core"]
-      extra_flags: ["-O2"]
-```
-
-Cross-compiling a static library: set `AR` alongside `CC`.
+Cross-compiling a static library: set `AR` beside `CC`.
 
 ```bash
-CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar \
-  python compile_commands_build.py --mode release
+CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar c2 build --mode release
+```
+
+## Example 8: Several Targets, Linked Libraries and Copied Files
+
+Targets say what to produce; modes say how to compile. Every mode builds
+every target. `c2` adds no flags of its own: `-MMD`, `-fPIC` and `-shared`
+come from this config.
+
+```yaml
+project:
+  name: game
+  language: [c]
+
+compiler:
+  compiler_path: gcc
+  flags: ["-std=c23", "-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
+
+source_groups:
+  - name: engine
+    source_dirs: ["src/engine/"]
+    include_dirs: ["include/"]
+    flags: ["-fPIC"]             # engine is linked into the shared plugin
+  - name: app
+    source_dirs: ["src/app/"]
+    include_dirs: ["include/"]
+  - name: plugin
+    source_dirs: ["src/plugin/"]
+    include_dirs: ["include/"]
+    flags: ["-fPIC"]
+  - name: tests
+    source_dirs: ["tests/"]
+    include_dirs: ["include/", "tests/"]
+    defines: ["UNIT_TESTING"]
+
+targets:
+  - name: engine
+    type: static                 # libengine.a
+    source_groups: [engine]
+
+  - name: game                   # executable by default
+    source_groups: [app]
+    link_targets: [engine]
+    linker_flags: ["-lm"]
+    files:
+      - from: assets/            # build/<mode>/assets/
+      - from: config/default.toml
+        to: config.toml          # build/<mode>/config.toml
+
+  - name: plugin
+    type: dynamic                # named libplugin.so; linkable by other targets
+    source_groups: [plugin]
+    link_targets: [engine]
+    linker_flags: ["-shared"]
+
+  - name: tests
+    source_groups: [tests]
+    link_targets: [engine]
+
+build:
+  exclude_patterns: ["build/"]
+  linker:
+    flags: ["-pthread"]
+  modes:
+    debug:
+      output_dir: build/debug
+      extra_flags: ["-O0", "-g", "-fsanitize=address"]
+      linker_flags: ["-fsanitize=address"]
+    release:
+      output_dir: build/release
+      extra_flags: ["-O2", "-DNDEBUG"]
+```
+
+```bash
+c2 build -m debug                  # all four targets
+c2 build -m release -t game        # game and engine only
+c2 build -m debug -t tests -j 4    # tests and engine, four compiles at once
+c2 generate -t tests               # editor sees tests and engine
 ```
 
 ## Key Points
 
-### Output Type Is Independent of Mode
+### Targets and Modes
 
-`build.type` (`executable`, `static`, `dynamic`) selects the artifact;
-`--mode` (`debug`, `release`) selects the flags. They combine freely — a
-release static library, a debug shared library, and so on. `static` archives
-with `ar` (no `main` needed); `dynamic` adds `-fPIC` and links with `-shared`.
-Default is `executable`.
+- A target is what to produce: `executable`, `static` or `dynamic`.
+- A mode is how to compile: `extra_flags`, `linker_flags`, `output_dir`.
+- Mode names are free: `debug`, `unit_tests`, `windows_release`, `minimal`.
+- `-t <name>` builds or shows one target plus the libraries it links.
+- Without `--mode`, the base flags and `build.output_dir` apply.
+- In older configs without `targets`, a mode's `source_groups` describe one
+  target; with `targets`, modes hold flags only.
 
-### Mode-Specific Source Groups
+### Unknown Keys Are Errors
 
-- **MANDATORY**: Each mode MUST specify `source_groups` array
-- Build will fail if `source_groups` is missing or empty
-- Allows different combinations for debug vs release:
-  - Include test code only in debug builds
-  - Exclude optional modules from release
-  - Build minimal configurations for embedded systems
+A misspelled key, such as `source_dir` for `source_dirs`, stops `c2` with the
+line and column instead of being ignored.
 
-### Mode-Specific Output Names
+### Lists May Be Omitted
 
-- Optional `output_name` field in each mode
-- Overrides the global `output` field
-- Useful for distinguishing debug/release binaries:
-  ```yaml
-  modes:
-    debug:
-      output_name: "myapp_debug"
-      source_groups: ["main", "tests"]
-    release:
-      output_name: "myapp"
-      source_groups: ["main"]
-  ```
+An omitted list (`flags`, `defines`, `include_dirs`, ...) is empty, so
+`flags: []` and leaving `flags` out mean the same thing.
 
-### Clean Operation
+### Excluding Paths
 
-- `./compile_commands_build.py --clean` - Clean all build modes
-- `./compile_commands_build.py --clean --mode debug` - Clean specific mode only
-- Removes .o files and executables from build directories
+`build.exclude_patterns` removes files found below a source directory:
 
-### Explicit Arrays
+- `name/` skips any directory called `name`
+- `*suffix` skips files whose name ends with `suffix`, such as `*_generated.c`
+- anything else skips a path component or a whole path equal to it
 
-- Always use `[]` for empty arrays (not implicit/null)
-- Write `flags: []` not `flags:` or omit it
-- Makes config clear and prevents parsing issues
+Patterns apply below each source directory, so listing a directory in
+`source_dirs` always includes it.
 
 ### Compiler Selection
 
@@ -461,14 +500,12 @@ Default is `executable`.
 - `-DNDEBUG` - Disable assertions
 - `-flto` - Link-time optimization
 - `-march=native` - CPU-specific optimizations
-- `-s` - Strip symbols (smaller binary)
 
 **Embedded/Bare metal:**
 
 - `-Os` - Optimize for size
 - `-ffunction-sections` - Separate functions
 - `-fdata-sections` - Separate data
-- `-Wl,--gc-sections` - Remove unused sections
 - `-nostdlib` - Don't link standard library
 - `-ffreestanding` - Freestanding environment
 
@@ -476,68 +513,60 @@ Default is `executable`.
 
 - `-fstack-protector-strong` - Stack canaries
 - `-D_FORTIFY_SOURCE=2` - Buffer overflow detection
-- `-Wl,-z,relro` - Read-only relocations
-- `-Wl,-z,now` - Immediate binding
 
-### Language Standards
+### Extensions and Standards
 
-- C: `c89`, `c99`, `c11`, `c17`, `c23`
-- C++: `c++11`, `c++14`, `c++17`, `c++20`, `c++23`
+`project.language` lists the source extensions to compile, without the dot: `[c]`, `[cpp]`, or `[cpp, c]` for a C++ project with some C files. One compiler compiles every file, so a mixed project needs a C++ compiler, and its C files must also be valid C++.
 
-### Common Libraries
+The standard is a compiler flag like any other, so it goes in `compiler.flags`:
 
-- `-lm` - Math library
-- `-lpthread` - POSIX threads
-- `-lrt` - Real-time extensions
-- `-ldl` - Dynamic linking
-- `-lssl`, `-lcrypto` - OpenSSL
-- `-lstdc++` - C++ standard library
+- C: `-std=c89`, `-std=c99`, `-std=c11`, `-std=c17`, `-std=c23`
+- C++: `-std=c++11`, `-std=c++14`, `-std=c++17`, `-std=c++20`, `-std=c++23`
 
 ## Usage Tips
 
-1. **Source groups are mandatory** - Each mode MUST specify which source groups to build
-2. **Start simple** - Begin with Example 1 and add complexity as needed
-3. **Test both modes** - Always test debug and release builds
-4. **Use verbose mode** - `--verbose` flag shows all commands and environment
-5. **Clean regularly** - Use `--clean` to ensure fresh builds
-6. **Explicit arrays** - Never omit `[]` for empty arrays
-7. **Cross-compilation** - Set compiler in YAML or use `CC` environment variable
+1. **Start simple** - Begin with Example 1 and add complexity as needed
+2. **One target per editor view** - `c2 generate -t tests` shows your editor just the tests and what they link
+3. **Use verbose mode** - `--verbose` shows the compiler, flags and every file
+4. **Keep it current** - `c2 watch` rewrites the file when sources or the config change
+5. **Cross-compilation** - Set the compiler in YAML or with the `CC` environment variable
 
-## Common Build Patterns
+## Common Target Patterns
 
-### Testing Strategy
+### Tests Beside the App
 
 ```yaml
-modes:
-  debug:
-    source_groups: ["core", "tests", "benchmarks"]
-  release:
-    source_groups: ["core"]
-```
-
-### Platform-Specific Builds
-
-```yaml
-source_groups:
+targets:
   - name: core
-  - name: platform_linux
-  - name: platform_windows
-
-modes:
-  linux_release:
-    source_groups: ["core", "platform_linux"]
-  windows_release:
-    source_groups: ["core", "platform_windows"]
+    type: static
+    source_groups: [core]
+  - name: app
+    source_groups: [main]
+    link_targets: [core]
+  - name: tests
+    source_groups: [tests, benchmarks]
+    link_targets: [core]
 ```
 
-### Minimal vs Full Builds
+### Platform-Specific Targets
 
 ```yaml
-modes:
-  minimal:
-    source_groups: ["core"]
-    output_name: "app_lite"
-  full:
-    source_groups: ["core", "extras", "plugins"]
-    output_name: "app_full"
+targets:
+  - name: app-linux
+    source_groups: [core, platform_linux]
+  - name: app-windows
+    output: app.exe
+    source_groups: [core, platform_windows]
+```
+
+Build one with `c2 build -t app-linux`.
+
+### Minimal vs Full
+
+```yaml
+targets:
+  - name: app-lite
+    source_groups: [core]
+  - name: app-full
+    source_groups: [core, extras, plugins]
 ```
