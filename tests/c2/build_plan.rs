@@ -105,8 +105,7 @@ fn links_archives_and_copies() -> TestResult {
             .links
             .iter()
             .find(|step| step.target == name)
-            .map(|step| step.arguments.clone())
-            .unwrap_or_default()
+            .map_or_default(|step| step.arguments.clone())
     };
     let copies: Vec<&str> = steps.copies.iter().map(|copy| copy.to.as_str()).collect();
     all(vec![

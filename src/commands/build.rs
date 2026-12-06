@@ -45,7 +45,7 @@ struct Share<'a> {
     verbose: bool,
 }
 
-#[must_use]
+#[must_use = "the exit code tells the shell whether c2 succeeded"]
 pub fn run(build_options: &BuildOptions) -> ExitCode {
     let Some(directory) = project::current_directory() else {
         return ExitCode::FAILURE;
@@ -131,9 +131,10 @@ fn command_changed(command_file: &Path, arguments: &[String]) -> bool {
 /// The source, plus every dependency the last compile recorded when the
 /// user's flags make the compiler write a dependency file (`-MMD`).
 fn compile_freshness(step: &CompileStep, directory: &Path) -> Freshness {
-    let recorded = fs::read_to_string(directory.join(&step.depfile))
-        .map(|text| depfile::parse(&text))
-        .unwrap_or_default();
+    let recorded = match fs::read_to_string(directory.join(&step.depfile)) {
+        Ok(text) => depfile::parse(&text),
+        Err(_) => Vec::new(), /* no dependency file: the flags lack -MMD */
+    };
     let inputs = std::iter::once(&step.source)
         .chain(&recorded)
         .map(|input| modified(&directory.join(input)))

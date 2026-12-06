@@ -91,7 +91,7 @@ pub fn default_options() -> Options {
 }
 
 /// Runs the command the arguments name. Called by `main`.
-#[must_use]
+#[must_use = "the exit code tells the shell whether c2 succeeded"]
 pub fn run(arguments: &[String]) -> ExitCode {
     match parse(arguments) {
         Command::Help => {

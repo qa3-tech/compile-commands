@@ -4,7 +4,7 @@ use crate::cli::Options;
 use crate::project::{self, Rendered};
 use std::process::ExitCode;
 
-#[must_use]
+#[must_use = "the exit code tells the shell whether c2 succeeded"]
 pub fn run(options: &Options) -> ExitCode {
     let Some(directory) = project::current_directory() else {
         return ExitCode::FAILURE;

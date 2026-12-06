@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 /// The only intentional endless loop: render, step, perform the write, sleep.
-#[must_use]
+#[must_use = "the exit code tells the shell whether c2 succeeded"]
 pub fn run(watch_options: &WatchOptions) -> ExitCode {
     let options = &watch_options.options;
     let Some(directory) = project::current_directory() else {

@@ -113,18 +113,20 @@ pub fn plan(config: &Config, environment: &Environment, request: &Request) -> Pl
         config.source_groups.clone()
     };
 
-    let extra_flags = mode
-        .map(|mode| mode.extra_flags.as_slice())
-        .unwrap_or_default();
+    let extra_flags: &[String] = match mode {
+        Some(mode) => &mode.extra_flags,
+        None => &[],
+    };
     let Split::Words(compile_flags) = compile_flags(config, environment, extra_flags) else {
         return Planned::Invalid(unterminated("CFLAGS"));
     };
     let Split::Words(preprocessor_flags) = preprocessor_flags(config, environment) else {
         return Planned::Invalid(unterminated("CPPFLAGS"));
     };
-    let mode_linker_flags = mode
-        .map(|mode| mode.linker_flags.as_slice())
-        .unwrap_or_default();
+    let mode_linker_flags: &[String] = match mode {
+        Some(mode) => &mode.linker_flags,
+        None => &[],
+    };
     let Split::Words(linker_flags) = linker_flags(config, environment, mode_linker_flags) else {
         return Planned::Invalid(unterminated("LDFLAGS"));
     };
