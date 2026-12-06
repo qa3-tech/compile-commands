@@ -1,33 +1,32 @@
-# Compile Commands & Simple Build
+# c2: Compile Commands and Builds
 
-A lightweight solution for C/C++ projects that does two things well:
+`c2` reads one `project.yaml` and:
 
-1. Generate `compile_commands.json` for LSP/editor support
-2. Actually build your project
+- writes `compile_commands.json`, so clangd-based editors (Neovim, Zed, VS Code, Helix and others) resolve symbols, includes and flags
+- builds your executables and libraries, recompiling only what changed, and copies the files each one needs
 
-No makefiles. No CMake. No build system sprawl. Just one YAML config.
+No makefiles. No CMake. One YAML file and one binary.
 
 ## The Problem
 
-Modern editors need `compile_commands.json` for C/C++ language support. Building requires compilation and linking. The industry's answer? CMake, Ninja, Meson, Bazel, Make, and countless other complex tools.
-
-For most projects, this is massive overkill.
+Editors need `compile_commands.json` for C and C++ language support, and projects need building. The usual answer is CMake, Meson or Bazel. For most projects, that is massive overkill.
 
 ## The Solution
 
-Describe your project once in `project.yaml`. Then:
+Describe your project once in `project.yaml`, then:
 
-- Generate compile commands for your editor
-- Build debug or release artifacts — executables, static libraries, or shared libraries
-- Watch for changes and regenerate automatically
-- Use terminal scripts for everything else
+- `c2 generate` writes `compile_commands.json`
+- `c2 watch` keeps it current while you add files or edit the config
+- `c2 build` compiles, links, archives and copies what changed
 
 ## Installation
+
+Needs a Rust toolchain (edition 2024).
 
 ```bash
 git clone https://github.com/qa3-tech/compile-commands.git
 cd compile-commands
-pip install pyyaml
+cargo install --path .
 ```
 
 ## Quick Start
@@ -36,245 +35,232 @@ pip install pyyaml
 
 ```yaml
 project:
-  name: my-project
+  name: game
   language: c
-  standard: c11
+  standard: c23
 
 compiler:
   compiler_path: gcc
-  flags: ["-Wall", "-Wextra", "-g"]
-  defines: ["_GNU_SOURCE"]
+  flags: ["-Wall", "-Wextra", "-MMD"] # -MMD: rebuild when headers change
 
 source_groups:
-  - name: main
-    source_dirs: ["src/"]
+  - name: engine
+    source_dirs: ["src/engine/"]
     include_dirs: ["include/"]
-    flags: []
-    defines: []
-
+  - name: app
+    source_dirs: ["src/app/"]
+    include_dirs: ["include/"]
   - name: tests
     source_dirs: ["tests/"]
-    include_dirs: ["include/", "tests/"]
-    flags: []
-    defines: ["UNIT_TESTING"]
+    include_dirs: ["include/"]
 
-dependencies:
-  external_includes: []
+targets:
+  - name: engine
+    type: static
+    source_groups: [engine]
+
+  - name: game
+    source_groups: [app]
+    link_targets: [engine]
+    linker_flags: ["-lm"]
+    files:
+      - from: assets/
+      - from: config/default.toml
+        to: config.toml
+
+  - name: tests
+    source_groups: [tests]
+    link_targets: [engine]
 
 build:
-  output: "myapp"
-
-  linker:
-    flags: ["-lm"]
-
+  exclude_patterns: ["build/"]
   modes:
     debug:
-      output_dir: "build/debug"
-      output_name: "myapp_debug"
-      source_groups: ["main", "tests"]
-      extra_flags: []
-      linker_flags: []
-
+      output_dir: build/debug
+      extra_flags: ["-O0", "-g"]
     release:
-      output_dir: "build/release"
-      source_groups: ["main"]
-      extra_flags: ["-O3", "-DNDEBUG"]
-      linker_flags: ["-s"]
+      output_dir: build/release
+      extra_flags: ["-O2", "-DNDEBUG"]
 ```
 
-See `EXAMPLES.md` for more configurations (Clang, ARM, MinGW, RISC-V, etc).
-
-**2. Generate compile commands for LSP:**
+**2. Point your editor at the code:**
 
 ```bash
-python compile_commands_generate.py
+c2 generate        # or: c2 watch
 ```
 
-**3. Build your project:**
+**3. Build:**
 
 ```bash
-python compile_commands_build.py --mode debug
-python compile_commands_build.py --mode release
+c2 build -m debug               # engine, game and tests in build/debug
+c2 build -m release -t game     # game and the engine it links
 ```
 
-**4. Watch for changes (optional):**
+See `EXAMPLES.md` for more configurations (Clang, ARM, MinGW, RISC-V and others).
 
-```bash
-python compile_commands_watch.py
+## Commands
+
+```
+c2 generate [options]              Write compile_commands.json once
+c2 watch [options] [-i <seconds>]  Rewrite it whenever the result changes
+c2 build [options] [-j <jobs>]     Compile, link and copy what changed
+c2 --help | --version
+
+Options:
+  -c, --config <file>     Config file (default: project.yaml)
+  -o, --output <file>     generate and watch: output file (default: compile_commands.json)
+  -m, --mode <name>       Use a build mode's flags and output folder
+  -t, --target <name>     Only this target and the libraries it links; repeatable
+  -v, --verbose           Show the compiler, flags, files and commands
+  -i, --interval <secs>   watch only: seconds between checks, 1 to 3600 (default: 2)
+  -j, --jobs <count>      build only: compiles at once, 1 to 256 (default: CPU count)
 ```
 
-## Scripts
+## Targets and Modes
 
-### Generate (`compile_commands_generate.py`)
+A **target** is what to produce: an executable, a static library or a shared library. A **mode** is how to compile: extra flags, extra linker flags and an output folder. Every mode builds every target, so two binaries in debug and release need two targets and two modes, not four modes.
 
-Generates `compile_commands.json` for LSP servers (clangd, ccls, etc).
+| Target key     | Meaning |
+| -------------- | ------- |
+| `name`         | Letters, digits, `-`, `_` or `.` |
+| `type`         | `executable` (default), `static` or `dynamic` |
+| `output`       | File name in the output folder; defaults to `name`, `libname.a`, or `libname.so` (`.dylib` on macOS, `name.dll` and `name.exe` on Windows) |
+| `source_groups`| Groups compiled into the target |
+| `link_targets` | Library targets to link; their libraries link too |
+| `linker_flags` | Flags for this target's link, after the shared ones |
+| `files`        | Files or folders copied into the output folder: `from`, and optionally `to` |
 
-```bash
-python compile_commands_generate.py
-python compile_commands_generate.py --verbose
-python compile_commands_generate.py --config my_project.yaml --output build/compile_commands.json
+| Mode key       | Meaning |
+| -------------- | ------- |
+| `output_dir`   | Output folder (default: `build.output_dir`, else `build`) |
+| `extra_flags`  | Added to `compiler.flags` |
+| `linker_flags` | Added to `build.linker.flags` |
+
+Without `--mode`, `c2` uses the base flags and `build.output_dir`.
+
+## How `build` Works
+
+- **Objects** go to `<output_dir>/obj/<group>/<source>.o`. A group shared by several targets compiles once.
+- **Recompiles only what changed.** An object rebuilds when its source or its compile command changed; the command is stored beside the object, so changing a flag rebuilds, which make does not do. To rebuild when a header changes too, add `-MMD` to your flags: the compiler then writes `<object minus .o>.d`, and `c2` reads it.
+- **Compiles in parallel** on every CPU, or `-j <count>`. Each file's compiler output prints as one block.
+- **Links in order:** each library before the targets that link it. An executable or shared library links its objects, then every library it reaches through `link_targets`, in the order a linker needs.
+- **Static libraries** are archived with `ar rcs` (or `$AR`), rebuilt from scratch so removed files leave the archive.
+- **Shared libraries** need the flags your compiler wants, such as `-shared` in the target's `linker_flags` and `-fPIC` in the flags of every group that ends up in one. `type: dynamic` only sets the default file name and lets other targets link it.
+- **Files** copy when the destination is missing, older or a different size. Copies stay inside the output folder.
+
+A build that finds nothing to do prints `Up to date: <output_dir>`. A failed compile or link stops the build with exit code 1.
+
+### Flags Come from Your Config
+
+`c2` runs only the flags `project.yaml` (or the environment) gives it. The rest is the minimum to run each step:
+
+- `-std=<standard>`, `-I<dir>` and `-D<define>`, written from `standard`, `include_dirs`, `external_includes` and `defines`
+- `-c -o <object> <source>` to compile, and `-o <output>` to link
+- `ar rcs <library> <objects>` to archive a static library
+
+`compiler_path` (or `CC`/`CXX`) picks the program. Any compiler that takes those few flags works: GCC, Clang, their cross-compilers, and MinGW or Clang on Windows. MSVC's `cl.exe` uses `/c`, `/Fo`, `/I` and `/D`, and links with `link.exe` and `lib.exe`, so it is not supported.
+
+## Using c2 Beside Make
+
+`c2 build` covers sources, objects, executables, libraries and copied files. It runs no custom steps: code generators, asset pipelines, tests, installs or packaging. Make, tusk or CMake still fit there, in two ways:
+
+- **Make builds, `c2` feeds the editor.** Projects that already build several programs with make can keep their Makefile and use `c2 generate` or `c2 watch` only for `compile_commands.json`. `c2` never needs to build to be useful.
+- **Make orchestrates, `c2` compiles.** A Makefile or `tusk.yml` runs code generation, then `c2 build -m release`, then tests or packaging.
+
+## Output of `generate`
+
+Each entry lists its arguments as an array, so paths and defines with spaces need no quoting:
+
+```json
+[
+  {
+    "directory": "/home/you/game",
+    "arguments": ["gcc", "-std=c23", "-Wall", "-Wextra", "-MMD", "-Iinclude/",
+                  "-c", "-o", "build/obj/app/src/app/main.c.o", "src/app/main.c"],
+    "file": "src/app/main.c",
+    "output": "build/obj/app/src/app/main.c.o"
+  }
+]
 ```
 
-### Build (`compile_commands_build.py`)
+Arguments come in this order: compiler, `-std`, compile flags, defines, the group's flags, include directories (group, then `external_includes`), the group's defines, then `-c -o <object> <file>`. They are exactly what `build` runs.
 
-Compiles and links your project.
+Without `--target`, every source group is listed. With `--target`, only that target's groups and those of the libraries it links. Entries are sorted by file; a file that two listed groups both find keeps the first group's flags, with a warning.
 
-```bash
-# Basic usage
-python compile_commands_build.py --mode debug
-python compile_commands_build.py --mode release
+`generate` leaves the file untouched when its content would not change. Both `generate` and `watch` write through a temporary file and a rename, so an editor never reads a half-written file.
 
-# Parallel compilation (default: all CPU cores)
-python compile_commands_build.py --mode debug -j4
-python compile_commands_build.py --mode release --jobs 8
-
-# Clean build artifacts
-python compile_commands_build.py --clean
-python compile_commands_build.py --clean --mode debug
-
-# Verbose output
-python compile_commands_build.py --mode debug --verbose
-```
-
-### Watch (`compile_commands_watch.py`)
-
-Watches source/include directories and regenerates `compile_commands.json` on changes.
-
-```bash
-python compile_commands_watch.py
-python compile_commands_watch.py --interval 5
-python compile_commands_watch.py --config my_project.yaml
-```
-
-Press `Ctrl+C` to stop.
+`watch` rebuilds the result every interval and writes only when it differs: a new or removed source file, or a config change. A broken config prints its error once, with the line and column, and watching continues until you fix it.
 
 ## Configuration Reference
 
-### Project Section
+Unknown keys are errors, so a typo such as `source_dir` stops `c2` with its line and column. Omitted lists are empty.
 
 ```yaml
 project:
   name: my-project
-  language: c # or c++
-  standard: c11 # c99, c11, c17, c++11, c++17, c++20, etc.
-```
+  language: c   # c, or c++ / cpp / cxx
+  standard: c23 # passed as -std=; omit to use the compiler's default
 
-### Compiler Section
-
-```yaml
 compiler:
-  compiler_path: gcc # optional, defaults to gcc/g++
+  compiler_path: gcc # default: gcc for C, g++ for C++
   flags: ["-Wall", "-Wextra", "-g"]
   defines: ["_GNU_SOURCE", "DEBUG"]
-```
 
-### Source Groups
-
-```yaml
 source_groups:
   - name: main
-    source_dirs: ["src/"]
+    source_dirs: ["src/"]      # searched recursively
     include_dirs: ["include/"]
     flags: []
     defines: []
 
-  - name: tests
-    source_dirs: ["tests/"]
-    include_dirs: ["include/", "tests/"]
-    flags: []
-    defines: ["TESTING"]
-```
+dependencies:
+  external_includes: ["vendor/include"] # added to every file
 
-### Build Section
+targets: [] # see Targets and Modes
 
-```yaml
 build:
-  output: "myapp"
-  type: "executable" # executable | static | dynamic (default: executable)
-
+  output_dir: build
+  exclude_patterns: ["build/", "*_generated.c"]
   linker:
-    flags: ["-lm", "-lpthread"]
-
-  modes:
-    debug:
-      output_dir: "build/debug"
-      output_name: "myapp_debug" # optional
-      source_groups: ["main", "tests"] # REQUIRED
-      extra_flags: []
-      linker_flags: []
-
-    release:
-      output_dir: "build/release"
-      source_groups: ["main"] # REQUIRED
-      extra_flags: ["-O3", "-DNDEBUG", "-flto"]
-      linker_flags: ["-s", "-flto"]
+    flags: ["-pthread"]        # every link
+  modes: {}                    # see Targets and Modes
 ```
 
-**Important:** `source_groups` is required for each mode — explicitly control what gets compiled.
+C projects compile `.c` files; C++ projects compile `.cpp`, `.cc` and `.cxx`.
 
-### Output Types
+`exclude_patterns`, applied below each source directory:
 
-`build.type` selects the artifact. It is independent of `--mode`: a static
-library can be built in either debug or release. A mode may override the type
-with its own `type:` key, but the build level is the usual place.
+- `name/` skips any directory called `name`
+- `*suffix` skips files whose name ends with `suffix`
+- anything else skips a path component or a whole path equal to it
 
-| `type`       | Produced with         | Notes                                                       |
-| ------------ | --------------------- | ----------------------------------------------------------- |
-| `executable` | compiler driver       | Default. Requires a `main`. Links with `LDFLAGS`.           |
-| `static`     | `ar rcs`              | No linker, no `main`. Honors `$AR` for cross-compilation.   |
-| `dynamic`    | compiler `-shared`    | Adds `-fPIC` at compile time automatically. No `main`.      |
+### Configs Without Targets
 
-```yaml
-# Static library
-build:
-  output: "libmylib.a"
-  type: static
-  modes:
-    release:
-      output_dir: "build/lib"
-      source_groups: ["core"]
-```
-
-Name the output as you want it on disk (e.g. `libmylib.a`, `libmylib.so`).
-Dynamic libraries get `-fPIC` automatically; for static libraries set `$AR`
-when cross-compiling (e.g. `AR=aarch64-linux-gnu-ar`).
+Configs written for the earlier build script keep working. Without `targets`, a mode that lists `source_groups` describes one target: named after `project.name`, typed by the mode's `type` or `build.type`, and saved as the mode's `output_name`, else `build.output`. A config with `targets` cannot also list `source_groups` in a mode.
 
 ## Environment Variables
 
-Both scripts respect standard C/C++ environment variables:
+Set variables replace the matching config values, even when set to an empty string:
 
-| YAML Config              | Environment Variable  | Purpose              |
-| ------------------------ | --------------------- | -------------------- |
-| `compiler.compiler_path` | `CC` / `CXX`          | Compiler executable  |
-| `compiler.flags`         | `CFLAGS` / `CXXFLAGS` | Compilation flags    |
-| `compiler.defines`       | `CPPFLAGS`            | Preprocessor defines |
-| `build.linker.flags`     | `LDFLAGS`             | Linker flags         |
-| (static archiver)        | `AR`                  | Archiver for `type: static` (default `ar`) |
+| YAML config                                   | Environment variable  |
+| --------------------------------------------- | --------------------- |
+| `compiler.compiler_path`                      | `CC` / `CXX`          |
+| `compiler.flags` and a mode's `extra_flags`   | `CFLAGS` / `CXXFLAGS` |
+| `compiler.defines`                            | `CPPFLAGS`            |
+| `build.linker.flags` and a mode's `linker_flags` | `LDFLAGS`          |
+| the archiver, `ar`                            | `AR`                  |
 
-Environment variables override config:
-
-```bash
-CC=clang python compile_commands_generate.py
-CC=clang python compile_commands_build.py --mode debug
-```
+A target's own `linker_flags` always apply. Flag variables are split like a shell would split them, so `CFLAGS='-DNAME="two words"'` stays one argument.
 
 ## Cross-Compilation
 
 ```bash
-# ARM
-CC=arm-linux-gnueabihf-gcc python compile_commands_generate.py
-CC=arm-linux-gnueabihf-gcc python compile_commands_build.py --mode release
-
-# Windows (MinGW)
-CC=x86_64-w64-mingw32-gcc python compile_commands_generate.py
-CC=x86_64-w64-mingw32-gcc python compile_commands_build.py --mode release
-
-# RISC-V
-CC=riscv64-unknown-elf-gcc python compile_commands_generate.py
-CC=riscv64-unknown-elf-gcc python compile_commands_build.py --mode release
+CC=arm-linux-gnueabihf-gcc AR=arm-linux-gnueabihf-ar c2 build -m release
+CC=x86_64-w64-mingw32-gcc c2 build -m release
+CC=riscv64-unknown-elf-gcc c2 generate
 ```
 
-Or set in YAML:
+Or set the compiler in YAML:
 
 ```yaml
 compiler:
@@ -282,38 +268,29 @@ compiler:
   flags: ["-march=armv7-a", "-mfpu=neon"]
 ```
 
-## What This Does Well
+## Changes from the Python Scripts
 
-✅ **Perfect for:**
+- One binary, `c2`, replaces the three scripts; no Python or `pyyaml` needed.
+- `targets` describe several artifacts, with libraries linked between them and files copied beside them; modes hold flags only.
+- Modes take any name.
+- `build` recompiles only what changed (sources, headers, commands) and compiles in parallel; the scripts recompiled everything, one file at a time.
+- Object paths keep the group and source path, so `src/a/util.c` and `src/b/util.c` no longer share `util.o`.
+- `generate` writes an `arguments` array instead of one `command` string, and `--mode` and `--target` apply to it.
+- `exclude_patterns` now takes effect; the scripts read it but never used it.
+- Unknown config keys, modes, groups and targets, link cycles and unterminated quotes in flag variables are errors.
+- A project with no source files exits 1 instead of printing a warning and exiting 0.
+- `watch` follows config changes and writes only when the result changes.
+- There is no `--clean`; delete the output folder instead. The old one removed every file without an extension in it.
 
-- Small to medium C/C++ projects
-- Learning projects and tutorials
-- Prototypes and experiments
-- Embedded development
-- Projects where you want explicit control
+## Development
 
-✅ **Benefits:**
+```bash
+cargo test      # TestFerrum suites in tests/c2.rs; the real-build suite needs gcc
+cargo clippy --all-targets
+```
 
-- One config file for everything
-- Simple and transparent
-- No hidden magic — just runs gcc/clang
-- Standard environment variables
-- Easy cross-compilation
-- Parallel compilation
-- Explicit control over build composition
-
-## Limitations
-
-❌ **Not ideal for:**
-
-- Large codebases with complex dependencies
-- Projects needing incremental builds
-- Projects already using CMake/Meson effectively
-
-For projects that outgrow these limitations, graduate to CMake or Meson.
+The pure modules (`cli`, `config`, `plan`, `targets`, `flags`, `discovery`, `entries`, `build_plan`, `depfile`, `watch`) hold every decision. `app` and `builder` read files, the environment and directories, run tools, and write.
 
 ## Philosophy
 
-Not every C project needs a complex build system. Most just need to compile source files, link them together, and let the editor understand the code structure.
-
-This tool embraces the Unix philosophy: do one thing well. Three simple scripts, one config file, standard environment variables, zero complexity.
+Not every C project needs a build system generator. Describe the sources, the flags, the includes and the artifacts once, and let both the editor and the build read the same description.
